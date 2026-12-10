@@ -328,7 +328,7 @@ app.post('/api/exams', fac, asyncH(async (req, res) => {
     try {
       const { rows } = await q(`INSERT INTO exams(owner_id, title, session_label, academic_year, department, instructions, duration_min, marks_per_q, negative_marks, start_at, end_at, shuffle, code, slug)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-      [req.faculty.id, out.title, out.session_label, out.academic_year, out.department, out.instructions, out.duration_min, out.marks_per_q, out.negative_marks, out.start_at, out.end_at, out.shuffle, randCode(6), crypto.randomBytes(9).toString('base64url')]);
+      [req.faculty.id, out.title, out.session_label, out.academic_year, out.department, out.instructions, out.duration_min, out.marks_per_q, out.negative_marks, out.start_at, out.end_at, out.shuffle, randCode(6), crypto.randomBytes(8).toString('hex')]);
       await audit(req.faculty.email, 'exam_create', `exam ${rows[0].id}: ${out.title}`, req.ip);
       return res.json({ id: rows[0].id });
     } catch (e) { if (e.code !== '23505') throw e; }
