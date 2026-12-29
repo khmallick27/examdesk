@@ -209,6 +209,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert(/RMGEC-\d+-/.test(await S.textContent('.receipt')), 'receipt number');
     await S.screenshot({ path: path.join(SHOTS, '06-student-receipt.png') });
   });
+  await step('student can download their answer script; it holds their answers, never the key', async () => {
+    assert(await S.locator('.script-q').count() === 4, 'answer script should list 4 questions');
+    assert(await S.locator('.script-opts li.mine').count() === 4, 'all 4 answers should be marked as the student\'s');
+    assert(await S.locator('.script-q .katex').count() > 0, 'maths not rendered in the answer script');
+    const token = await S.evaluate((k) => localStorage.getItem(k), `ed_tok_${slug}`);
+    const raw = await (await fetch(`${BASE}/api/attempt`, { headers: { Authorization: `Bearer ${token}` } })).text();
+    assert(/"script"/.test(raw) && !/"correct"|"suggested"|"nat_min"|"nat_max"|"score"/.test(raw), 'script payload leaks the key or marks');
+    await S.evaluate(() => { window.print = () => { window.__printed = true; }; });
+    await S.click('#pr');
+    assert(await S.evaluate(() => window.__printed === true), 'download button did not open the print/PDF dialog');
+    assert(await S.title() === 'Answer_Script_12500121045', 'PDF file name not set from roll number');
+    await S.screenshot({ path: path.join(SHOTS, '13-answer-script.png'), fullPage: true });
+  });
   await step('attempt is locked: same roll cannot restart', async () => {
     const other = await browser.newContext(); const O = await other.newPage();
     await O.goto(link); await O.waitForSelector('#regForm');
@@ -358,6 +371,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     assert(bad.status === 400, `3-decimal NAT accepted: ${bad.status}`);
     await P.click('#bSubmit'); await P.click('#sYes');
     await P.waitForSelector('text=Examination submitted successfully');
+    assert(/Your answer:\s*4\.00/.test(await P.textContent('.script-nat')), 'NAT answer missing from answer script');
     await ctx.close();
     const res = await (await fapi('GET', `/api/exams/${exam3.id}/results`)).json();
     const a = res.attempts[0];
