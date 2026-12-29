@@ -470,9 +470,27 @@
         <tr><td>Questions attempted</td><td>${r.attempted}</td></tr>
         <tr><td>Not answered</td><td>${r.unanswered}</td></tr>
       </table>
-      <div class="row no-print" style="margin-top:16px;justify-content:center"><button class="btn" id="pr" type="button">Print receipt</button></div>
+      <div class="row no-print" style="margin-top:16px;justify-content:center"><button class="btn primary" id="pr" type="button">⬇ Download answer script (PDF)</button></div>
+      <p class="muted no-print" style="text-align:center">In the print window choose <b>Save as PDF</b> as the printer.</p>
+      ${scriptHtml(r.script || [])}
     </div></div>`;
-    $('#pr').onclick = () => window.print();
+    math(app);
+    // Browsers name the saved PDF after the page title.
+    $('#pr').onclick = () => { document.title = `Answer_Script_${r.roll_no}`; window.print(); };
+  }
+
+  function scriptHtml(items) {
+    if (!items.length) return '';
+    return `<h3 class="script-h">Your answer script</h3>
+      <p class="muted">Your submitted responses, in the order you saw the questions. Correct answers and marks are published by your teacher.</p>
+      ${items.map((x, i) => {
+        const none = x.answer === null || x.answer === undefined;
+        const body = x.type === 'nat'
+          ? `<div class="script-nat">Your answer: <b>${none ? '—' : esc(x.answer)}</b></div>`
+          : `<ol class="script-opts" type="A">${x.options.map((o, k) => `<li class="${x.answer === k ? 'mine' : ''}">${o}${x.answer === k ? ' <b class="mine-tag">✓ Your answer</b>' : ''}</li>`).join('')}</ol>`;
+        return `<div class="script-q"><div class="script-head"><b>Q${i + 1}</b>${x.type === 'nat' ? ' <span class="muted">(numerical)</span>' : ''}${none ? ' <span class="script-none">Not answered</span>' : ''}</div>
+          <div class="script-stem">${x.stem}</div>${body}</div>`;
+      }).join('')}`;
   }
 
   // ---------------- Boot ----------------

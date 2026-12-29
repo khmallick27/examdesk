@@ -168,11 +168,15 @@ const expired = (a) => Date.now() > new Date(a.deadline_at).getTime() + GRACE_MS
 
 async function receipt(attemptId) {
   const { rows } = await q(`SELECT a.receipt_no, a.student_name, a.roll_no, a.started_at, a.submitted_at, a.submit_mode, a.attempted, a.unanswered,
-    a.answers, e.title, e.session_label, e.academic_year, e.department FROM attempts a JOIN exams e ON e.id=a.exam_id WHERE a.id=$1`, [attemptId]);
-  const r = rows[0];
-  const marked = Object.values(r.answers || {}).filter((x) => x && x.m).length;
-  delete r.answers;
-  return { ...r, marked };
+    a.answers, a.question_order, a.exam_id, e.title, e.session_label, e.academic_year, e.department FROM attempts a JOIN exams e ON e.id=a.exam_id WHERE a.id=$1`, [attemptId]);
+  const { answers, question_order: order, exam_id: examId, ...r } = rows[0];
+  const marked = Object.values(answers || {}).filter((x) => x && x.m).length;
+  // The student's own answer script: their choices only, never the key (correct / nat_*) or marks.
+  const { rows: qs } = await q('SELECT id, qtype, stem, options FROM questions WHERE exam_id=$1', [examId]);
+  const byId = new Map(qs.map((x) => [x.id, x]));
+  const script = order.map((id) => byId.get(id)).filter(Boolean).map((x) => ({
+    type: x.qtype, stem: x.stem, options: x.qtype === 'nat' ? [] : x.options, answer: answers?.[x.id]?.c ?? null }));
+  return { ...r, marked, script };
 }
 
 app.use('/api/attempt', tokenLimit, attemptAuth);
