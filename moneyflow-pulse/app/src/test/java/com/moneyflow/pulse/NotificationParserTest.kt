@@ -112,4 +112,43 @@ class NotificationParserTest {
         val d = p("You received a cashback of ₹15 in your bank account", "Cashback")!!
         assertEquals(TxType.INCOME, d.type); assertEquals(1500L, d.amount)
     }
+
+    // ---- Bank SMS formats (synthetic, modelled on common Indian bank alert wording) ----
+    private fun sms(text: String, sender: String) = NotificationParser.parse("SMS $sender", "SMS", sender, text)
+
+    @Test fun sbiDebitWithoutCurrencySign() {
+        val d = sms("Dear UPI user A/C X1234 debited by 250.0 on date 30Nov26 trf to SWIGGY Refno 433312345678. If not u? call 1800111109. -SBI", "VM-SBIUPI")!!
+        assertEquals(TxType.EXPENSE, d.type); assertEquals(25000L, d.amount); assertEquals("Swiggy", d.merchant); assertEquals("433312345678", d.referenceId)
+        assertTrue("confidence ${d.confidence}", d.confidence >= NotificationParser.AUTO_SAVE_CONFIDENCE)
+    }
+
+    @Test fun sbiCredit() {
+        val d = sms("Dear SBI User, your A/c X1234-credited by Rs.500 on 30Nov26 transfer from RAHUL KUMAR Ref No 433312345679 -SBI", "AD-SBIINB")!!
+        assertEquals(TxType.INCOME, d.type); assertEquals(50000L, d.amount); assertEquals("Rahul Kumar", d.merchant)
+    }
+
+    @Test fun hdfcMultiLineSent() {
+        val d = sms("Sent Rs.250.00\nFrom HDFC Bank A/C *1234\nTo SWIGGY\nOn 30/11/26\nRef 433312345680\nNot You?\nCall 18002586161/SMS BLOCK UPI to 7308080808", "AX-HDFCBK")!!
+        assertEquals(TxType.EXPENSE, d.type); assertEquals(25000L, d.amount); assertEquals("Swiggy", d.merchant); assertEquals("433312345680", d.referenceId)
+    }
+
+    @Test fun iciciDebitWithPayeeCredited() {
+        val d = sms("ICICI Bank Acct XX123 debited for Rs 250.00 on 30-Nov-26; SWIGGY credited. UPI:433312345682. Call 18002662 for dispute. SMS BLOCK 123 to 9215676766.", "JD-ICICIT")!!
+        assertEquals(TxType.EXPENSE, d.type); assertEquals(25000L, d.amount); assertEquals("Swiggy", d.merchant); assertEquals("433312345682", d.referenceId)
+    }
+
+    @Test fun axisUpiPathFormat() {
+        val d = sms("INR 250.00 debited\nA/c no. XX1234\n30-11-26, 10:15:20\nUPI/P2M/433312345683/SWIGGY\nNot you? SMS BLOCKUPI Cust ID to 919951860002\nAxis Bank", "VK-AXISBK")!!
+        assertEquals(TxType.EXPENSE, d.type); assertEquals(25000L, d.amount); assertEquals("Swiggy", d.merchant); assertEquals("433312345683", d.referenceId)
+    }
+
+    @Test fun kotakSentToVpa() {
+        val d = sms("Sent Rs.250.00 from Kotak Bank AC X1234 to swiggy@icici on 30-11-26.UPI Ref 433312345684. Not you, https://kotak.com/KBANKT/Fraud", "AX-KOTAKB")!!
+        assertEquals(TxType.EXPENSE, d.type); assertEquals("swiggy@icici", d.merchant); assertEquals("433312345684", d.referenceId)
+    }
+
+    @Test fun bankSenderRule() {
+        listOf("AX-HDFCBK", "VM-SBIUPI", "JD-ICICIT-S", "HDFCBK", "AD-SBIINB-T").forEach { assertTrue(it, NotificationParser.isBankLikeSender(it)) }
+        listOf("+919876543210", "9876543210", "09876543210", "", "Mom").forEach { assertTrue(it, !NotificationParser.isBankLikeSender(it)) }
+    }
 }

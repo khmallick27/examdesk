@@ -19,6 +19,15 @@ data class AppSettings(
     val voiceLanguage: String = "en-IN",
     val onboarded: Boolean = false,
     val ignoredFailed: Int = 0,
+    /** Read bank SMS alerts (opt-in; needs the SMS permission). */
+    val smsDetect: Boolean = false,
+    /** Read payment notifications from any app, not just the switched-on list. */
+    val allApps: Boolean = false,
+    /** Newest SMS timestamp already processed, so inbox scans never repeat work. */
+    val smsImportedUntil: Long = 0,
+    val listenerConnectedAt: Long = 0,
+    val lastSeenAt: Long = 0,
+    val lastSeenApp: String = "",
 )
 
 /** Small, synchronous preferences store exposed as a StateFlow so Compose recomposes on change. */
@@ -41,6 +50,12 @@ class SettingsStore(context: Context) {
         voiceLanguage = prefs.getString("voiceLanguage", "en-IN")!!,
         onboarded = prefs.getBoolean("onboarded", false),
         ignoredFailed = prefs.getInt("ignoredFailed", 0),
+        smsDetect = prefs.getBoolean("smsDetect", false),
+        allApps = prefs.getBoolean("allApps", false),
+        smsImportedUntil = prefs.getLong("smsImportedUntil", 0),
+        listenerConnectedAt = prefs.getLong("listenerConnectedAt", 0),
+        lastSeenAt = prefs.getLong("lastSeenAt", 0),
+        lastSeenApp = prefs.getString("lastSeenApp", "")!!,
     )
 
     fun update(f: (AppSettings) -> AppSettings) {
@@ -52,6 +67,8 @@ class SettingsStore(context: Context) {
             .putBoolean("appLock", s.appLock).putBoolean("budgetAlerts", s.budgetAlerts)
             .putBoolean("reminders", s.reminders).putString("voiceLanguage", s.voiceLanguage)
             .putBoolean("onboarded", s.onboarded).putInt("ignoredFailed", s.ignoredFailed)
+            .putBoolean("smsDetect", s.smsDetect).putBoolean("allApps", s.allApps).putLong("smsImportedUntil", s.smsImportedUntil)
+            .putLong("listenerConnectedAt", s.listenerConnectedAt).putLong("lastSeenAt", s.lastSeenAt).putString("lastSeenApp", s.lastSeenApp)
             .apply()
         _state.value = s
     }

@@ -64,8 +64,14 @@ fun ReviewScreen(vm: FinanceViewModel, nav: NavController, onEdit: (PendingDetec
     val pending by vm.pending.collectAsState()
     val scope = rememberCoroutineScope()
     Column {
-        TopBar("Review inbox", nav, "Detected from payment notifications")
+        TopBar("Review inbox", nav, "Detected from bank SMS and payment notifications")
         LazyColumn(contentPadding = ScreenPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val ready = pending.count { it.type != TxType.TRANSFER }
+            if (ready > 1) item {
+                Button(onClick = { vm.approveAll() }, colors = ButtonDefaults.buttonColors(containerColor = LocalPalette.current.primary), modifier = Modifier.fillMaxWidth()) {
+                    Text("Approve all $ready", fontWeight = FontWeight.Bold)
+                }
+            }
             if (pending.isEmpty()) item { EmptyState("📥", "All caught up", "Detected payments that need your approval appear here. Nothing is added to your records until you approve it.") }
             items(pending, key = { it.id }) { p ->
                 var expanded by remember { mutableStateOf(false) }

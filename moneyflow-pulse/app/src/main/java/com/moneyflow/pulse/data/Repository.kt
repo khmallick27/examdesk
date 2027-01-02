@@ -65,16 +65,25 @@ class Repository(private val db: AppDatabase, private val settings: SettingsStor
 
     // ---------- Notification detection pipeline ----------
     suspend fun processNotification(app: SupportedApp, title: String, text: String, postedAt: Long): DetectOutcome {
-        val d = NotificationParser.parse(app.label, app.kind, title, text) ?: return DetectOutcome.IGNORED
+        val parsed = NotificationParser.parse(app.label, app.kind, title, text) ?: return DetectOutcome.IGNORED
+        // Apps outside the known list (the "all apps" mode) need slightly stronger evidence to be saved without review.
+        val d = if (app.kind == "OTHER") parsed.copy(confidence = parsed.confidence - 10) else parsed
         if (d.status == "FAILED") {
             settings.update { it.copy(ignoredFailed = it.ignoredFailed + 1) }
             return DetectOutcome.FAILED_IGNORED
         }
         return db.withTransaction {
             val nearby = dao.transactionsBetween(postedAt - 4 * 86_400_000L, postedAt + 4 * 86_400_000L)
-            when (val dup = Dedupe.check(d.amount, d.type, postedAt, d.referenceId, app.label, nearby)) {
+            // Items waiting in the review inbox count too (negative ids mark them), so the app alert and the bank SMS
+            // for one payment never become two review items.
+            val waiting = dao.allPending().map {
+                Txn(id = -it.id, amount = it.amount, timestamp = it.timestamp, type = it.type, accountId = 0,
+                    source = TxSource.NOTIFICATION, sourceApp = it.sourceApp, referenceId = it.referenceId)
+            }
+            when (val dup = Dedupe.check(d.amount, d.type, postedAt, d.referenceId, app.label, nearby + waiting)) {
                 is DedupeResult.Duplicate -> {
                     val t = dup.of
+                    if (t.id < 0) return@withTransaction DetectOutcome.DUPLICATE
                     if (t.referenceId.isBlank() && d.referenceId.isNotBlank() || t.merchant.isBlank() && d.merchant.isNotBlank())
                         dao.updateTxn(t.copy(referenceId = t.referenceId.ifBlank { d.referenceId }, merchant = t.merchant.ifBlank { d.merchant }))
                     return@withTransaction DetectOutcome.DUPLICATE
@@ -134,6 +143,39 @@ class Repository(private val db: AppDatabase, private val settings: SettingsStor
     }.also { checkBudgets(System.currentTimeMillis()) }
 
     suspend fun reject(p: PendingDetection) = dao.deletePending(p)
+
+    /** Approves every waiting item that needs no extra input (transfers need a destination account). */
+    suspend fun approveAll(): Int {
+        val items = dao.allPending().filter { it.type != TxType.TRANSFER }
+        items.forEach { approve(it, pendingAsTxn(it)) }
+        return items.size
+    }
+
+    // ---------- Bank SMS ----------
+    data class SmsRow(val sender: String, val body: String, val date: Long)
+
+    /**
+     * Runs bank SMS through the same detection pipeline as notifications. Messages from phone numbers or contacts
+     * are skipped unread, and only messages newer than the last processed one are looked at.
+     */
+    suspend fun importSms(rows: List<SmsRow>): Map<DetectOutcome, Int> {
+        val since = settings.value.smsImportedUntil
+        val counts = mutableMapOf<DetectOutcome, Int>()
+        for (r in rows.filter { it.date > since }.sortedBy { it.date }) {
+            val o = processSms(r) ?: continue
+            counts[o] = (counts[o] ?: 0) + 1
+        }
+        return counts
+    }
+
+    /** One SMS (live from the receiver or from a scan). Returns null when the sender is not a bank-style header. */
+    suspend fun processSms(r: SmsRow): DetectOutcome? {
+        if (r.date > settings.value.smsImportedUntil) settings.update { it.copy(smsImportedUntil = maxOf(it.smsImportedUntil, r.date)) }
+        if (!NotificationParser.isBankLikeSender(r.sender)) return null
+        return processNotification(smsApp(r.sender), r.sender, r.body, r.date)
+    }
+
+    private fun smsApp(sender: String) = SupportedApp("sms:$sender", "SMS $sender", "SMS")
 
     suspend fun pendingAsTxn(p: PendingDetection) = Txn(
         amount = p.amount, timestamp = p.timestamp, type = p.type, categoryId = guessCategory(p.merchant, p.type), accountId = defaultAccountId(),

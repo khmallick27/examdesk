@@ -10,6 +10,7 @@ import com.moneyflow.pulse.data.Repository
 import com.moneyflow.pulse.data.SettingsStore
 import com.moneyflow.pulse.notify.DailyWorker
 import com.moneyflow.pulse.notify.Notifier
+import com.moneyflow.pulse.notify.SmsInbox
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,7 +29,7 @@ class MoneyFlowApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         Notifier.createChannels(this)
-        scope.launch { repo.ensureSeeded(); repo.runDaily(System.currentTimeMillis()) }
+        scope.launch { repo.ensureSeeded(); SmsInbox.catchUp(this@MoneyFlowApp); repo.runDaily(System.currentTimeMillis()) }
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "daily", ExistingPeriodicWorkPolicy.KEEP, PeriodicWorkRequestBuilder<DailyWorker>(6, TimeUnit.HOURS).build(),
         )

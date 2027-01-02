@@ -224,11 +224,62 @@ class RepositoryTest {
         assertTrue(real.canPost())
     }
 
-    @Test fun manifestRequestsNoNetworkOrSmsPermissions() {
+    @Test fun manifestRequestsNoNetworkPermissionsAndSmsIsOptIn() {
         val info = ctx.packageManager.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS)
         val perms = info.requestedPermissions?.toList().orEmpty()
-        listOf(Manifest.permission.INTERNET, Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_CONTACTS, Manifest.permission.RECORD_AUDIO)
+        listOf(Manifest.permission.INTERNET, Manifest.permission.READ_CONTACTS, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION)
             .forEach { assertFalse("$it must not be requested: $perms", it in perms) }
-        assertTrue(Manifest.permission.POST_NOTIFICATIONS in perms)
+        assertTrue(Manifest.permission.READ_SMS in perms && Manifest.permission.RECEIVE_SMS in perms)
+        assertFalse("SMS reading must be off until the user turns it on", SettingsStore(ctx).value.smsDetect)
+    }
+
+    // ---------- Bank SMS ----------
+    private val sbiDebit = Repository.SmsRow("VM-SBIUPI", "Dear UPI user A/C X1234 debited by 250.0 on date 30Nov26 trf to SWIGGY Refno 433312345678. -SBI", now)
+
+    @Test fun bankSmsIsRecordedAndPersonalSmsIgnored() = runBlocking {
+        settings.update { it.copy(detectMode = "AUTO") }
+        assertEquals(DetectOutcome.SAVED, repo.processSms(sbiDebit))
+        val t = all().single(); assertEquals(25_000L, t.amount); assertEquals("SMS VM-SBIUPI", t.sourceApp); assertEquals(cat("Food"), t.categoryId)
+        assertEquals(null, repo.processSms(Repository.SmsRow("+919876543210", "I paid Rs 500 to the shop, send it back", now)))
+        assertEquals(1, all().size)
+    }
+
+    @Test fun inboxScanSkipsOtpsPromosAndNeverRepeats() = runBlocking {
+        settings.update { it.copy(detectMode = "AUTO") }
+        val rows = listOf(
+            sbiDebit.copy(date = now - 3 * 86_400_000L),
+            Repository.SmsRow("AX-HDFCBK", "123456 is your OTP for a transaction of Rs 5,000 at Amazon. Do not share.", now - 2 * 86_400_000L),
+            Repository.SmsRow("AX-HDFCBK", "Pre-approved loan of Rs 2,00,000 waiting for you. Apply now", now - 86_400_000L),
+            Repository.SmsRow("9876543210", "Received Rs 500 from me, reply when you get it", now),
+        )
+        val first = repo.importSms(rows)
+        assertEquals(1, first[DetectOutcome.SAVED]); assertEquals(1, all().size)
+        assertTrue("second scan finds nothing new", repo.importSms(rows).isEmpty())
+        assertEquals(1, all().size)
+        // a newer SMS after the scan is processed
+        assertEquals(1, repo.importSms(rows + Repository.SmsRow("AX-HDFCBK", "Sent Rs.99.00 From HDFC Bank A/C *1234 To ZEPTO On 30/11/26 Ref 433312345699", now + 60_000))[DetectOutcome.SAVED])
+    }
+
+    @Test fun appAlertAndBankSmsForOnePaymentGiveOneReviewItem() = runBlocking {
+        settings.update { it.copy(detectMode = "REVIEW") }
+        assertEquals(DetectOutcome.REVIEW, repo.processNotification(phonepe, "Payment Successful", "Paid ₹250 to Swiggy. UPI Ref No. 433312345678", now))
+        assertEquals(DetectOutcome.DUPLICATE, repo.processSms(sbiDebit.copy(date = now + 90_000)))
+        assertEquals(1, db.dao().allPending().size)
+    }
+
+    @Test fun approveAllAddsEveryWaitingItem() = runBlocking {
+        settings.update { it.copy(detectMode = "REVIEW") }
+        repo.processNotification(phonepe, "Paid", "Paid ₹250 to Swiggy. UPI Ref No. 433312345678", now)
+        repo.processNotification(phonepe, "Received", "Received ₹1,500 from Rahul Kumar. UPI Ref 433312345611", now)
+        assertEquals(2, repo.approveAll())
+        assertEquals(2, all().size); assertTrue(db.dao().allPending().isEmpty())
+    }
+
+    @Test fun unlistedAppsNeedStrongerEvidenceToAutoSave() = runBlocking {
+        settings.update { it.copy(detectMode = "AUTO") }
+        val other = com.moneyflow.pulse.domain.SupportedApp("com.example.wallet", "Example Wallet", "OTHER")
+        // scores exactly the auto-save bar from a listed app, so the unlisted-app penalty sends it to review
+        assertEquals(DetectOutcome.SAVED, repo.processNotification(phonepe, "Paid", "Paid ₹1,200 to Zomato successfully", now))
+        assertEquals(DetectOutcome.REVIEW, repo.processNotification(other, "Paid", "Paid ₹300 to Dominos successfully", now + 3_600_000))
     }
 }

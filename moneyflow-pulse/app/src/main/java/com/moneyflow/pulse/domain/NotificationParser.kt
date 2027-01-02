@@ -55,6 +55,10 @@ object NotificationParser {
     private const val NUM = """([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
     private val amountBefore = Regex("""(?:₹|\brs\.?|\binr|\brupees?)\s*$NUM""", RegexOption.IGNORE_CASE)
     private val amountAfter = Regex("""\b$NUM\s*(?:₹|/-|\brs\b|\brupees?\b|\binr\b)""", RegexOption.IGNORE_CASE)
+    /** SBI writes "debited by 250.0" with no currency sign. */
+    private val amountAfterVerb = Regex("""\b(?:debited|credited)\s+(?:by|for|with|of)\s+$NUM(?![\d-])""", RegexOption.IGNORE_CASE)
+    /** Axis: "UPI/P2M/433312345683/SWIGGY" carries the reference and the payee. */
+    private val upiPath = Regex("""\bUPI/(?:P2[AM]/)?(\d{9,})/([A-Za-z0-9@&'._ -]{2,40}?)(?=/|\s|$)""", RegexOption.IGNORE_CASE)
     private val balanceWords = Regex("""(avl|avail|available|bal|balance|limit|outstanding|total due|min(?:imum)? due)\W*(?:\w+\W*){0,2}$""", RegexOption.IGNORE_CASE)
 
     private val sensitive = listOf("otp", "one time password", "one-time password", "verification code", "upi pin", "mpin", "cvv")
@@ -76,7 +80,7 @@ object NotificationParser {
     private val expenseWords = listOf("paid", "sent", "debited", "spent", "payment of", "transferred to", "purchase", "withdrawn", "withdrawal", "dr.", "paying", "payment to")
 
     private val refRegex = Regex(
-        """(?:upi\s*ref(?:erence)?|ref(?:erence)?|utr|txn|transaction|rrn|order)\.?\s*(?:no|number|id|#)?\.?\s*[:#-]?\s*([A-Za-z0-9]{6,24})""",
+        """(?:upi\s*ref(?:erence)?|upi|ref(?:erence)?|utr|txn|transaction|rrn|order)\.?\s*(?:no|number|id|#)?\.?\s*[:#-]?\s*([A-Za-z0-9]{6,24})""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -125,7 +129,8 @@ object NotificationParser {
             "PENDING" -> { confidence -= 20; reasons += "Payment is still pending — needs your review" }
         }
 
-        val ref = refRegex.findAll(norm).map { it.groupValues[1] }.firstOrNull { r -> r.count { it.isDigit() } >= 6 }.orEmpty()
+        val ref = (refRegex.findAll(norm).map { it.groupValues[1] } + upiPath.findAll(norm).map { it.groupValues[1] })
+            .firstOrNull { r -> r.count { it.isDigit() } >= 6 }.orEmpty()
         if (ref.isNotEmpty()) { confidence += 10; reasons += "Reference ID $ref captured" }
 
         val merchant = findMerchant(norm, type)
@@ -144,7 +149,7 @@ object NotificationParser {
     }
 
     private fun findAmount(text: String): Pair<Long, String>? {
-        val candidates = (amountBefore.findAll(text) + amountAfter.findAll(text)).sortedBy { it.range.first }
+        val candidates = (amountBefore.findAll(text) + amountAfter.findAll(text) + amountAfterVerb.findAll(text)).sortedBy { it.range.first }
         for (m in candidates) {
             val before = text.substring(0, m.range.first)
             if (balanceWords.containsMatchIn(before.takeLast(28))) continue // skip "Avl Bal Rs 5,000"
@@ -159,18 +164,27 @@ object NotificationParser {
 
     private fun wordAt(lower: String, idx: Int, words: List<String>) = words.first { lower.startsWith(it, idx) }
 
-    private val stop = """(?=\s+(?:on|via|using|ref|upi|utr|for|at|from|to|in|with|txn|transaction|is|was|has|a/c|ac|account|avl|bal|successfully|not you)\b|[.,;:!()]|\s+-|$)"""
+    private val stop = """(?=\s+(?:on|via|using|ref\w*|upi|utr|for|at|from|to|in|with|txn|transaction|is|was|has|a/c|ac|account|avl|bal|successfully|not you)\b|[.,;:!()]|\s+-|$)"""
     private val toRegex = Regex("""\b(?:to|at|towards)\s+(?:vpa\s+)?([A-Za-z0-9@&'._ -]{2,40}?)$stop""", RegexOption.IGNORE_CASE)
     private val fromRegex = Regex("""\b(?:from|by)\s+(?:vpa\s+)?([A-Za-z0-9@&'._ -]{2,40}?)$stop""", RegexOption.IGNORE_CASE)
     /** "Amit Sharma paid you ₹500": up to four capitalised words right before "paid/sent you" */
+    /** ICICI: "debited for Rs 250.00 on 30-Nov-26; SWIGGY credited" */
+    private val payeeCredited = Regex(""";\s*([A-Za-z0-9@&'._ -]{2,40}?)\s+credited\b""", RegexOption.IGNORE_CASE)
     private val payerFirst = Regex("""\b([A-Z][A-Za-z.&']*(?:\s+[A-Z][A-Za-z.&']*){0,3})\s+(?:paid|sent)\s+you""")
-    private val notAName = Regex("""^(?:your|you|a/c|ac|acct|account|the|bank|xx|\*|self|card|wallet|upi|mobile|beneficiary)\b|^x+\d|^\d+$""", RegexOption.IGNORE_CASE)
+    private val notAName = Regex("""^(?:your|you|a/c|ac|acct|account|the|bank|xx|\*|self|card|wallet|upi|mobile|beneficiary|rs|inr|rupees?)\b|^x+\d|^\d+$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Indian commercial SMS headers look like "AX-HDFCBK" / "VM-SBIUPI-S"; personal numbers and contact names don't.
+     * shortcut: header shape only, not a bank allow-list — add a list if non-bank promos slip through.
+     */
+    fun isBankLikeSender(sender: String): Boolean =
+        Regex("""^(?:[A-Z]{2}-)?[A-Z0-9]{5,9}(?:-[A-Z])?$""").matches(sender.trim()) && sender.any { it.isLetter() }
 
     fun findMerchant(text: String, type: String): String {
-        val tries = if (type == TxType.INCOME) listOf(payerFirst, fromRegex) else listOf(toRegex, fromRegex)
+        val tries = if (type == TxType.INCOME) listOf(payerFirst, fromRegex) else listOf(upiPath, payeeCredited, toRegex, fromRegex)
         for (r in tries) {
             for (m in r.findAll(text)) {
-                val name = m.groupValues[1].trim().trim('-', '.', ' ')
+                val name = m.groupValues.last().trim().trim('-', '.', ' ')
                 if (name.length < 2 || notAName.containsMatchIn(name)) continue
                 return tidy(name)
             }

@@ -6,7 +6,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Required by BiometricPrompt for the optional app lock. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- No INTERNET, SMS, contacts, location or accessibility permissions. -->
+    <!-- Bank-SMS detection, used only after the user switches it on and allows SMS. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <!-- No INTERNET, contacts, location, microphone or accessibility permissions. -->
 
     <!-- Package visibility (Android 11+): only to show which supported apps are installed. -->
     <queries>
@@ -62,6 +66,15 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <receiver
+            android:name=".notify.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
         <!-- On-demand WorkManager initialisation (see MoneyFlowApp). -->
         <provider
             android:name="androidx.startup.InitializationProvider"

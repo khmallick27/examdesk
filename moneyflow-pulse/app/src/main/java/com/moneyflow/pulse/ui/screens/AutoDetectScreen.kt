@@ -1,6 +1,15 @@
 package com.moneyflow.pulse.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.PowerManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.moneyflow.pulse.domain.Periods
+import com.moneyflow.pulse.notify.SmsInbox
+import androidx.compose.foundation.layout.ColumnScope
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -56,12 +65,31 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
     val ctx = LocalContext.current
     val s by vm.settings.collectAsState()
     var access by remember { mutableStateOf(false) }
+    var smsOk by remember { mutableStateOf(false) }
+    var batteryOk by remember { mutableStateOf(true) }
+    var smsAsked by rememberSaveable { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current
-    // Re-check after the user returns from Android settings.
-    LaunchedEffect(Unit) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { access = ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx) } }
+    fun refresh() {
+        access = ctx.packageName in NotificationManagerCompat.getEnabledListenerPackages(ctx)
+        smsOk = SmsInbox.canRead(ctx) && ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+        batteryOk = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+    }
+    // Re-check every time the user comes back from Android settings.
+    LaunchedEffect(Unit) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { refresh() } }
     val installed = remember { SupportedApps.all.associate { a -> a.pkg to runCatching { ctx.packageManager.getPackageInfo(a.pkg, 0); true }.getOrDefault(false) } }
+    // Once notification access is on, watch every supported app that is installed unless the user already chose.
+    LaunchedEffect(access) {
+        if (access && s.enabledApps.isEmpty()) vm.updateSettings { st -> st.copy(autoDetect = true, enabledApps = installed.filterValues { it }.keys) }
+    }
+    val smsPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        smsAsked = true
+        refresh()
+        if (res.values.all { it }) { vm.updateSettings { it.copy(smsDetect = true, autoDetect = true) }; vm.scanSms() }
+    }
+    fun openAppInfo() = ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
     var showAll by rememberSaveable { mutableStateOf(false) }
     var sample by rememberSaveable { mutableStateOf("") }
+    val sideloadLocked = Build.VERSION.SDK_INT >= 33 && (!access || (!smsOk && Build.VERSION.SDK_INT >= 35))
 
     Column {
         TopBar("Automatic UPI detection", nav, "Opt-in · on-device only")
@@ -70,32 +98,65 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
                 AppCard(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Detect payments from notifications", style = MaterialTheme.typography.titleMedium)
+                            Text("Automatic detection", style = MaterialTheme.typography.titleMedium)
                             Text(if (s.autoDetect) "On" else "Off", color = if (s.autoDetect) Fin.income else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(s.autoDetect, { on -> vm.updateSettings { it.copy(autoDetect = on) } })
                     }
+                    Spacer(Modifier.height(8.dp))
+                    StatusLine("Bank SMS reader", s.smsDetect && smsOk, if (s.smsDetect && smsOk) "Working — covers payments from every UPI app" else "Off")
+                    StatusLine("Notification reader", access, if (access) (if (s.listenerConnectedAt > 0) "Connected ${Periods.fmtDay(s.listenerConnectedAt)} ${Periods.fmtTime(s.listenerConnectedAt)}" else "Allowed") else "Not allowed")
+                    if (s.lastSeenAt > 0) Text("Last payment-app notification: ${s.lastSeenApp}, ${Periods.fmtDay(s.lastSeenAt)} ${Periods.fmtTime(s.lastSeenAt)}",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item { Text("Set up", style = MaterialTheme.typography.titleLarge) }
+            if (sideloadLocked) item {
+                Step("1", "Unlock restricted settings", false, Fin.warn) {
+                    Text("Android ${Build.VERSION.RELEASE} blocks Notification access${if (Build.VERSION.SDK_INT >= 35) " and SMS permission" else ""} for apps installed from an APK file, so the switches look greyed out. Unlock it once:",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("a) Tap “Allow notification access” below and try the switch — Android shows “Restricted setting”. Tap OK.\n" +
+                        "b) Tap Open App info → ⋮ (top-right; on Xiaomi/Samsung it may be at the bottom) → Allow restricted settings → confirm with your screen lock.\n" +
+                        "c) Come back here and finish the steps below.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                    OutlinedButton(onClick = ::openAppInfo, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Open App info") }
                 }
             }
             item {
-                AppCard(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Notification access", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        Pill(if (access) "Granted" else "Not granted", if (access) Fin.income else Fin.danger)
+                Step(if (sideloadLocked) "2" else "1", "Read bank SMS (recommended)", s.smsDetect && smsOk, Fin.income) {
+                    Text("Your bank texts you for every UPI payment, whichever app you used — PhonePe, Google Pay, Paytm, BHIM, CRED or a bank app. Reading those alerts is the most complete and reliable way to record everything automatically. Only messages from bank-style senders (like AX-HDFCBK) are read; messages from people, OTPs and offers are skipped and never stored.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (!smsOk) {
+                        Button(onClick = { smsPerm.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)) },
+                            colors = ButtonDefaults.buttonColors(containerColor = LocalPalette.current.primary), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Text("Allow SMS & import last ${SmsInbox.SCAN_DAYS} days")
+                        }
+                        if (smsAsked) {
+                            Text("Nothing happened or it was refused? Open App info → Permissions → SMS → Allow${if (Build.VERSION.SDK_INT >= 35) " (after step 1)" else ""}, then come back.",
+                                style = MaterialTheme.typography.bodySmall, color = Fin.warn, modifier = Modifier.padding(top = 6.dp))
+                            OutlinedButton(onClick = ::openAppInfo, modifier = Modifier.fillMaxWidth()) { Text("Open App info") }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                            Text("Bank SMS detection", Modifier.weight(1f))
+                            Switch(s.smsDetect, { on -> vm.updateSettings { it.copy(smsDetect = on, autoDetect = it.autoDetect || on) }; if (on) vm.scanSms() })
+                        }
+                        OutlinedButton(onClick = { vm.scanSms() }, modifier = Modifier.fillMaxWidth()) { Text("Scan SMS inbox now") }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("Android only lets an app read notifications after you allow it in system settings. MoneyFlow Pulse reads notifications only from the apps you switch on below, extracts amount/payee/reference, and discards everything else immediately. Nothing leaves your phone.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(10.dp))
-                    Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, colors = ButtonDefaults.buttonColors(containerColor = LocalPalette.current.primary), modifier = Modifier.fillMaxWidth()) {
-                        Text(if (access) "Manage notification access" else "Grant notification access")
-                    }
-                    if (!access && Build.VERSION.SDK_INT >= 33) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("Can't switch it on (greyed out / “Restricted setting”)? Android 13+ blocks this for apps installed from an APK. Open App info → ⋮ (top-right) → “Allow restricted settings”, then try again.",
-                            style = MaterialTheme.typography.bodySmall, color = Fin.warn)
-                        OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }, modifier = Modifier.fillMaxWidth()) { Text("Open App info") }
-                    }
+                }
+            }
+            item {
+                Step(if (sideloadLocked) "3" else "2", "Allow notification access", access, LocalPalette.current.primary) {
+                    Text("Adds details SMS may not have (merchant names shown by the payment app) and catches wallet payments that send no SMS. Only switched-on apps are read.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, colors = ButtonDefaults.buttonColors(containerColor = LocalPalette.current.primary),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(if (access) "Manage notification access" else "Allow notification access") }
+                }
+            }
+            item {
+                Step(if (sideloadLocked) "4" else "3", "Keep it running (optional)", batteryOk, Fin.catColor(6)) {
+                    Text("Some phones (Xiaomi, Oppo, Vivo, Realme, Samsung) stop background readers to save battery. Set MoneyFlow Pulse to “Don't optimise / Unrestricted”.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Open battery settings") }
                 }
             }
             item {
@@ -111,6 +172,20 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
                         }
                     }
                     if (s.ignoredFailed > 0) Text("${s.ignoredFailed} failed/declined payment notification(s) were ignored.", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+            item {
+                AppCard(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Read payment notifications from all apps", style = MaterialTheme.typography.titleMedium)
+                            Text("Also covers apps not listed below (Slice, Jupiter, Fi, Amazon, any bank). Chat apps like WhatsApp are never read. Payments from unlisted apps need stronger evidence to auto-save.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(s.allApps, { on -> vm.updateSettings { it.copy(allApps = on) } })
+                    }
+                    if (!s.allApps) OutlinedButton(onClick = { vm.updateSettings { st -> st.copy(enabledApps = st.enabledApps + installed.filterValues { it }.keys) } },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Turn on all installed payment & bank apps") }
                 }
             }
             item { Text("Apps to monitor", style = MaterialTheme.typography.titleLarge) }
@@ -154,10 +229,33 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
                 }
             }
             item {
-                Text("Limitations: PhonePe, Google Pay, Paytm and banks do not offer public APIs for your personal transaction history, so this feature works only from the notifications those apps show. If a notification is disabled, dismissed by the app before Android delivers it, or worded unusually, the payment will not be detected — use manual or voice entry, or import a CSV statement. UPI PINs, OTPs and passwords are never requested, read or stored; notifications containing OTPs are skipped.",
+                Text("Limitations: PhonePe, Google Pay, Paytm and banks offer no public API for your transaction history, so detection works from bank SMS alerts and the notifications these apps show. A payment is missed only if neither arrives or the wording is unusual — use manual or voice entry, or import a CSV statement, for those. UPI PINs, OTPs and passwords are never requested, read or stored; messages containing OTPs are skipped, and nothing leaves your phone.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(1.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun StatusLine(label: String, ok: Boolean, detail: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+        Text(if (ok) "✅" else "⭕", modifier = Modifier.width(28.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.width(150.dp))
+        Text(detail, style = MaterialTheme.typography.labelMedium, color = if (ok) Fin.income else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun Step(n: String, title: String, done: Boolean, color: androidx.compose.ui.graphics.Color, body: @Composable ColumnScope.() -> Unit) {
+    AppCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Pill(if (done) "✓" else n, if (done) Fin.income else color)
+            Spacer(Modifier.width(10.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (done) Text("Done", color = Fin.income, style = MaterialTheme.typography.labelLarge)
+        }
+        Spacer(Modifier.height(6.dp))
+        body()
     }
 }

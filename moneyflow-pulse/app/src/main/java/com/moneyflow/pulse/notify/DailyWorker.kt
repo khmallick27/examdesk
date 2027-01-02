@@ -8,7 +8,9 @@ import com.moneyflow.pulse.MoneyFlowApp
 /** Posts due auto-recurring entries and sends bill, goal and budget reminders. */
 class DailyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
-        (applicationContext as MoneyFlowApp).repo.runDaily(System.currentTimeMillis())
+        val app = applicationContext as MoneyFlowApp
+        SmsInbox.catchUp(app)
+        app.repo.runDaily(System.currentTimeMillis())
         return Result.success()
     }
 }

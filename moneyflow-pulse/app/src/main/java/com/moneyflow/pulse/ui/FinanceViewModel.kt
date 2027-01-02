@@ -59,6 +59,15 @@ class FinanceViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreTxn(t: Txn) = io { repo.saveTxn(t.copy(id = 0)) }
     fun approve(p: PendingDetection, t: Txn) = io("Added to transactions") { repo.approve(p, t) }
     fun reject(p: PendingDetection) = io("Dismissed") { repo.reject(p) }
+    fun approveAll() = io { say("Added ${repo.approveAll()} transaction(s)") }
+    /** Scans the SMS inbox for bank alerts not processed yet and reports what was found. */
+    fun scanSms() = io {
+        val c = com.moneyflow.pulse.notify.SmsInbox.catchUp(mf)
+        val saved = c[com.moneyflow.pulse.data.DetectOutcome.SAVED] ?: 0
+        val review = c[com.moneyflow.pulse.data.DetectOutcome.REVIEW] ?: 0
+        val dup = (c[com.moneyflow.pulse.data.DetectOutcome.DUPLICATE] ?: 0) + (c[com.moneyflow.pulse.data.DetectOutcome.MERGED] ?: 0)
+        say(if (saved + review + dup == 0) "No new bank transactions found in SMS" else "Bank SMS: $saved saved, $review to review, $dup already recorded")
+    }
     fun quickApprove(p: PendingDetection) = io("Added to transactions") { repo.approve(p, repo.pendingAsTxn(p)) }
     suspend fun pendingAsTxn(p: PendingDetection) = repo.pendingAsTxn(p)
     suspend fun guessCategory(merchant: String, type: String) = repo.guessCategory(merchant, type)

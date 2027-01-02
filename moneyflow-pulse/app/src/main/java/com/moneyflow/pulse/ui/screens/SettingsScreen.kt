@@ -189,7 +189,7 @@ fun SettingsScreen(vm: FinanceViewModel, nav: NavController) {
             Group("🔒 Security & privacy") {
                 Toggle("App lock (fingerprint / face / screen lock)", s.appLock, enabled = canLock || s.appLock) { v -> vm.updateSettings { it.copy(appLock = v) } }
                 if (!canLock) Text("Set up a screen lock on your phone to use App lock.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("With App lock on, screenshots and the recent-apps preview are blocked. All data stays on this phone in the app's private storage (encrypted at rest by Android). No account, no cloud, no ads, no analytics or tracking SDKs, and no SMS permission.",
+                Text("With App lock on, screenshots and the recent-apps preview are blocked. All data stays on this phone in the app's private storage (encrypted at rest by Android). No account, no cloud, no ads, no analytics or tracking SDKs. SMS is read only if you switch on bank-SMS detection, and only bank alerts are processed.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
         }
@@ -214,7 +214,7 @@ fun SettingsScreen(vm: FinanceViewModel, nav: NavController) {
             }
         }
         item {
-            Text("MoneyFlow Pulse 2.0 · made for India 🇮🇳 · ₹ amounts are stored to the paisa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+            Text("MoneyFlow Pulse 2.1 · made for India 🇮🇳 · ₹ amounts are stored to the paisa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
         }
     }
 

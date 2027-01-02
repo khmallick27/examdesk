@@ -1,1 +1,1 @@
-2edf728d6ae958b94acd2df4409b1a02733a97d14b565a55e70fe7e38b317d35  dist/MoneyFlowPulse-2.0.0-debug.apk
+71c2f47096910d81194134b1797ed8befa76640792c41f2aefbdd8410a0e7e6d  MoneyFlowPulse-2.1.0-debug.apk
