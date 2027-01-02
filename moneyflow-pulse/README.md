@@ -21,14 +21,7 @@ official `NotificationListenerService`. Works fully offline: the app has **no IN
 
 ## 1. Download / install the APK
 
-Two ready-made debug APKs are in `dist/` (SHA-256 in `dist/SHA256SUMS.txt`), built from the same code and signed with the same key:
-
-| APK | Detection | When to use |
-|---|---|---|
-| **`MoneyFlowPulse-2.1.0-debug.apk`** (full) | bank SMS + notifications | Installs via `adb`, or on phones where Play Protect allows it |
-| **`MoneyFlowPulse-2.1.0-lite-debug.apk`** (lite) | notifications only, no SMS permission | If the full APK shows **"App not installed"** when opened from WhatsApp, a browser or a file manager. In India, Play Protect blocks APKs from those sources that request SMS access. |
-
-You can install the full APK over the lite one later and keep your data.
+The ready-made debug APK is at **`dist/MoneyFlowPulse-2.1.0-debug.apk`** (SHA-256 in `dist/SHA256SUMS.txt`).
 It runs on Android 8.0 (API 26) and later and targets Android 15 (API 35).
 
 ### Install it on your Android phone
@@ -65,7 +58,7 @@ Open **Settings → Payment notification detection**. The screen shows live ✅/
 1. *File → Open…* and select the `moneyflow-pulse` folder (the one with `settings.gradle.kts`).
 2. Wait for the Gradle sync. The first sync downloads dependencies, about 1 GB.
 3. If prompted, let it install **Android SDK Platform 35** and **Build-Tools 35**.
-4. *Build → Build App Bundle(s) / APK(s) → Build APK(s)*. Pick the build variant (`fullDebug` or `liteDebug`) in *Build → Select Build Variant*. The output is `app\build\outputs\apk\full\debug\app-full-debug.apk` (or `lite\debug\app-lite-debug.apk`).
+4. *Build → Build App Bundle(s) / APK(s) → Build APK(s)*. The output is `app\build\outputs\apk\debug\app-debug.apk`.
 5. To run on your phone: enable *Developer options → USB debugging*, plug in the phone, and press ▶ Run.
 
 **Option B — command line (PowerShell)**
@@ -74,11 +67,11 @@ cd path\to\moneyflow-pulse
 # If Android Studio is installed in the default place, point Gradle at its SDK and JDK:
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:JAVA_HOME    = "C:\Program Files\Android\Android Studio\jbr"
-.\gradlew.bat assembleDebug          # build both APKs (full and lite)
-.\gradlew.bat testFullDebugUnitTest  # run all 91 tests
-.\gradlew.bat recordRoborazziFullDebug   # (optional) regenerate screenshots into app\build\screenshots
+.\gradlew.bat assembleDebug          # build the APK
+.\gradlew.bat testDebugUnitTest      # run all 91 tests
+.\gradlew.bat recordRoborazziDebug   # (optional) regenerate screenshots into app\build\screenshots
 # Install on a USB-connected phone:
-& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r app\build\outputs\apk\full\debug\app-full-debug.apk
+& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 `local.properties` is git-ignored. Android Studio creates it, or you can add a line such as `sdk.dir=C\:\\Users\\YOU\\AppData\\Local\\Android\\Sdk`.
 
@@ -123,7 +116,7 @@ Status key: ✅ implemented and covered by automated tests · 🟡 implemented, 
 
 ## 4. Test results
 
-`./gradlew testFullDebugUnitTest` → **91 tests, 0 failures** (`testLiteDebugUnitTest` runs the same suite on the lite build) (JVM + Robolectric, Android API 34 runtime):
+`./gradlew testDebugUnitTest` → **91 tests, 0 failures** (JVM + Robolectric, Android API 34 runtime):
 
 | Suite | Tests | Covers (requirement #) |
 |---|---|---|

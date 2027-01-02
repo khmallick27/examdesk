@@ -229,9 +229,7 @@ class RepositoryTest {
         val perms = info.requestedPermissions?.toList().orEmpty()
         listOf(Manifest.permission.INTERNET, Manifest.permission.READ_CONTACTS, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION)
             .forEach { assertFalse("$it must not be requested: $perms", it in perms) }
-        val sms = Manifest.permission.READ_SMS in perms && Manifest.permission.RECEIVE_SMS in perms
-        assertEquals("SMS permissions only in the full build", BuildConfig.SMS_ENABLED, sms)
-        if (!BuildConfig.SMS_ENABLED) assertFalse(Manifest.permission.RECEIVE_SMS in perms || Manifest.permission.READ_SMS in perms)
+        assertTrue(Manifest.permission.READ_SMS in perms && Manifest.permission.RECEIVE_SMS in perms)
         assertFalse("SMS reading must be off until the user turns it on", SettingsStore(ctx).value.smsDetect)
     }
 
