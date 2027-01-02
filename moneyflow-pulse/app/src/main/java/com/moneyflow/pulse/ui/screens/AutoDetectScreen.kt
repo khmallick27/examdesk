@@ -7,6 +7,7 @@ import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.moneyflow.pulse.BuildConfig
 import com.moneyflow.pulse.domain.Periods
 import com.moneyflow.pulse.notify.SmsInbox
 import androidx.compose.foundation.layout.ColumnScope
@@ -89,7 +90,9 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
     fun openAppInfo() = ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
     var showAll by rememberSaveable { mutableStateOf(false) }
     var sample by rememberSaveable { mutableStateOf("") }
-    val sideloadLocked = Build.VERSION.SDK_INT >= 33 && (!access || (!smsOk && Build.VERSION.SDK_INT >= 35))
+    val sideloadLocked = Build.VERSION.SDK_INT >= 33 && (!access || (!smsOk && BuildConfig.SMS_ENABLED && Build.VERSION.SDK_INT >= 35))
+    val firstStep = if (sideloadLocked) 2 else 1
+    val laterStep = firstStep + (if (BuildConfig.SMS_ENABLED) 1 else 0)
 
     Column {
         TopBar("Automatic UPI detection", nav, "Opt-in · on-device only")
@@ -104,7 +107,7 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
                         Switch(s.autoDetect, { on -> vm.updateSettings { it.copy(autoDetect = on) } })
                     }
                     Spacer(Modifier.height(8.dp))
-                    StatusLine("Bank SMS reader", s.smsDetect && smsOk, if (s.smsDetect && smsOk) "Working — covers payments from every UPI app" else "Off")
+                    if (BuildConfig.SMS_ENABLED) StatusLine("Bank SMS reader", s.smsDetect && smsOk, if (s.smsDetect && smsOk) "Working — covers payments from every UPI app" else "Off")
                     StatusLine("Notification reader", access, if (access) (if (s.listenerConnectedAt > 0) "Connected ${Periods.fmtDay(s.listenerConnectedAt)} ${Periods.fmtTime(s.listenerConnectedAt)}" else "Allowed") else "Not allowed")
                     if (s.lastSeenAt > 0) Text("Last payment-app notification: ${s.lastSeenApp}, ${Periods.fmtDay(s.lastSeenAt)} ${Periods.fmtTime(s.lastSeenAt)}",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -113,7 +116,7 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
             item { Text("Set up", style = MaterialTheme.typography.titleLarge) }
             if (sideloadLocked) item {
                 Step("1", "Unlock restricted settings", false, Fin.warn) {
-                    Text("Android ${Build.VERSION.RELEASE} blocks Notification access${if (Build.VERSION.SDK_INT >= 35) " and SMS permission" else ""} for apps installed from an APK file, so the switches look greyed out. Unlock it once:",
+                    Text("Android ${Build.VERSION.RELEASE} blocks Notification access${if (Build.VERSION.SDK_INT >= 35 && BuildConfig.SMS_ENABLED) " and SMS permission" else ""} for apps installed from an APK file, so the switches look greyed out. Unlock it once:",
                         style = MaterialTheme.typography.bodySmall)
                     Text("a) Tap “Allow notification access” below and try the switch — Android shows “Restricted setting”. Tap OK.\n" +
                         "b) Tap Open App info → ⋮ (top-right; on Xiaomi/Samsung it may be at the bottom) → Allow restricted settings → confirm with your screen lock.\n" +
@@ -121,8 +124,8 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
                     OutlinedButton(onClick = ::openAppInfo, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Open App info") }
                 }
             }
-            item {
-                Step(if (sideloadLocked) "2" else "1", "Read bank SMS (recommended)", s.smsDetect && smsOk, Fin.income) {
+            if (BuildConfig.SMS_ENABLED) item {
+                Step("$firstStep", "Read bank SMS (recommended)", s.smsDetect && smsOk, Fin.income) {
                     Text("Your bank texts you for every UPI payment, whichever app you used — PhonePe, Google Pay, Paytm, BHIM, CRED or a bank app. Reading those alerts is the most complete and reliable way to record everything automatically. Only messages from bank-style senders (like AX-HDFCBK) are read; messages from people, OTPs and offers are skipped and never stored.",
                         style = MaterialTheme.typography.bodySmall)
                     if (!smsOk) {
@@ -145,7 +148,7 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
                 }
             }
             item {
-                Step(if (sideloadLocked) "3" else "2", "Allow notification access", access, LocalPalette.current.primary) {
+                Step("$laterStep", "Allow notification access", access, LocalPalette.current.primary) {
                     Text("Adds details SMS may not have (merchant names shown by the payment app) and catches wallet payments that send no SMS. Only switched-on apps are read.",
                         style = MaterialTheme.typography.bodySmall)
                     Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, colors = ButtonDefaults.buttonColors(containerColor = LocalPalette.current.primary),
@@ -153,7 +156,7 @@ fun AutoDetectScreen(vm: FinanceViewModel, nav: NavController) {
                 }
             }
             item {
-                Step(if (sideloadLocked) "4" else "3", "Keep it running (optional)", batteryOk, Fin.catColor(6)) {
+                Step("${laterStep + 1}", "Keep it running (optional)", batteryOk, Fin.catColor(6)) {
                     Text("Some phones (Xiaomi, Oppo, Vivo, Realme, Samsung) stop background readers to save battery. Set MoneyFlow Pulse to “Don't optimise / Unrestricted”.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Open battery settings") }

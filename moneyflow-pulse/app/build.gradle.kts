@@ -40,7 +40,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    // "lite" leaves out SMS permissions: Play Protect in India blocks chat/browser-installed APKs that request them.
+    flavorDimensions += "sms"
+    productFlavors {
+        create("full") { dimension = "sms"; buildConfigField("boolean", "SMS_ENABLED", "true") }
+        create("lite") { dimension = "sms"; buildConfigField("boolean", "SMS_ENABLED", "false") }
+    }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
