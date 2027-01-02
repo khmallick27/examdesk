@@ -46,7 +46,9 @@ Open **Settings → Payment notification detection**. The screen shows live ✅/
 
 **No-unlock alternative:** installing from a computer with `adb install MoneyFlowPulse-2.1.0-debug.apk` (USB debugging on) is not treated as a browser sideload, so the restricted-settings step is usually not needed.
 
-**Play Protect may warn or block the install.** In India, Google Play Protect's "enhanced fraud protection" checks APKs installed from a browser, file manager or chat app that ask for SMS or notification access, because fraud apps misuse these. MoneyFlow Pulse asks for them only to read your own bank alerts on your phone; it has no internet permission and sends nothing anywhere. If the install is blocked, install with `adb install` (above).
+**"App blocked to protect your device" (Play Protect).** In India, Google Play Protect blocks any APK opened from a browser, file manager or chat app (WhatsApp, Telegram) if it uses SMS or notification access, because fraud apps misuse them. Automatic detection needs these permissions, so install by one of these routes instead:
+* **Pause Play Protect (on the phone, 2 minutes):** Play Store → your profile picture → **Play Protect** → ⚙ → switch off **Scan apps with Play Protect** → install the APK from **Files → Downloads** → go back and switch scanning **on** again. If Play Protect later warns about the app, choose to keep it. Installing this way still needs the restricted-settings unlock above.
+* **`adb install` from a Windows PC (no unlock needed):** download Google's *SDK Platform-Tools for Windows* and unzip it. On the phone, go to Settings → About phone, tap **Build number** 7 times, then turn on Developer options → **USB debugging**. Connect by USB and accept the prompt. In the platform-tools folder run `.\adb install MoneyFlowPulse-2.1.0-debug.apk`.
 
 ---
 
